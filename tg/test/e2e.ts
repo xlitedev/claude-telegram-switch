@@ -102,6 +102,38 @@ const inject = (token: string, text: string) =>
   fetch(`http://localhost:${PORT}/_inject`, { method: 'POST', body: JSON.stringify({ token, chat_id: 555, text }) })
 
 // ================= tests =================
+
+// Legacy migration, including the case where a second bot was registered
+// before the first boot of a migrating version. Guarding idempotency on bots/
+// rather than bots/default/ would skip the migration and orphan access.json.
+console.log('\n== legacy migration ==')
+for (const [label, preexisting] of [['plain legacy layout', false], ['legacy + a pre-registered second bot', true]] as const) {
+  const LS = join(ROOT, `legacy-${preexisting ? 'withbot' : 'plain'}`)
+  mkdirSync(join(LS, 'approved'), { recursive: true })
+  mkdirSync(join(LS, 'inbox'), { recursive: true })
+  writeFileSync(join(LS, '.env'), 'TELEGRAM_BOT_TOKEN=111111111:AAHtestAAHtestAAHtestAAHtest\n')
+  writeFileSync(join(LS, 'access.json'), JSON.stringify({ dmPolicy: 'allowlist', allowFrom: ['555'], groups: {}, pending: {} }))
+  writeFileSync(join(LS, 'owner.json'), JSON.stringify({ pid: 999999, label: 'stale', since: '2026-01-01T00:00:00.000Z' }))
+  if (preexisting) {
+    mkdirSync(join(LS, 'bots', 'other'), { recursive: true })
+    writeFileSync(join(LS, 'bots/other/.env'), 'TELEGRAM_BOT_TOKEN=333333333:AAHtestAAHtestAAHtestAAHtest\n')
+  }
+  const S = spawn('bun', [SERVER], {
+    env: { ...process.env, TELEGRAM_STATE_DIR: LS, TELEGRAM_API_ROOT: `http://localhost:${PORT}` },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  await Bun.sleep(1200)
+  S.kill('SIGKILL')
+  const moved = existsSync(join(LS, 'bots/default/access.json'))
+  const kept = moved ? JSON.parse(readFileSync(join(LS, 'bots/default/access.json'), 'utf8')) : null
+  check(`${label}: access.json moved into bots/default/`, moved)
+  check(`${label}: allowlist survived`, kept?.allowFrom?.[0] === '555', JSON.stringify(kept))
+  check(`${label}: token copied, root .env kept as backup`,
+    existsSync(join(LS, 'bots/default/.env')) && existsSync(join(LS, '.env')))
+  check(`${label}: stale root claim cleared`, !existsSync(join(LS, 'owner.json')))
+  if (preexisting) check(`${label}: the pre-registered bot is untouched`, existsSync(join(LS, 'bots/other/.env')))
+}
+
 console.log('\n== session A ==')
 const A = new Session('A')
 await A.init()

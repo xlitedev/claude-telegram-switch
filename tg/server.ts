@@ -89,16 +89,20 @@ const ownerFileFor = (id: string) => join(botDir(id), 'owner.json')
 const metaFileFor = (id: string) => join(botDir(id), 'bot-meta.json')
 
 // One-time migration from the single-bot layout (everything at STATE_DIR root)
-// to bots/default/. Idempotent: the existence of bots/ means we're done. The
-// token is COPIED rather than moved so a downgrade doesn't lose the credential.
+// to bots/default/. The token is COPIED rather than moved so a downgrade
+// doesn't lose the credential.
+//
+// Idempotency keys off bots/default/ — the actual migration target — NOT off
+// bots/ existing. Someone can register a second bot (creating bots/<other>/)
+// before ever booting a version that migrates; guarding on bots/ would skip
+// the migration forever and leave the legacy access.json orphaned at the root,
+// silently downgrading that bot to "pairing" with an empty allowlist.
 function migrateLegacyState(): void {
-  if (existsSync(BOTS_ROOT)) return
+  mkdirSync(BOTS_ROOT, { recursive: true, mode: 0o700 })
+  if (existsSync(botDir('default'))) return
   const legacyToken = process.env.TELEGRAM_BOT_TOKEN
   const legacyPaths = ['access.json', 'inbox', 'approved'].filter(n => existsSync(join(STATE_DIR, n)))
-  if (!legacyToken && legacyPaths.length === 0) {
-    mkdirSync(BOTS_ROOT, { recursive: true, mode: 0o700 })
-    return
-  }
+  if (!legacyToken && legacyPaths.length === 0) return
   const dst = botDir('default')
   mkdirSync(dst, { recursive: true, mode: 0o700 })
   for (const name of legacyPaths) {
