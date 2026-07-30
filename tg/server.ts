@@ -576,7 +576,11 @@ function startPolling(rt: BotRuntime): void {
           rt.polling = false
           return // watcher re-starts after cooldown while we still own the claim
         }
-        const delay = Math.min(1000 * attempt, 15000)
+        // onStart resets attempt to 0, so a poller that went live and *then*
+        // lost the token computes a 0 ms delay and retries instantly — a hot
+        // loop against the Bot API for as long as the contention lasts. Floor
+        // the backoff at one second.
+        const delay = Math.min(1000 * Math.max(attempt, 1), 15000)
         rt.lastPollError = is409
           ? '409 Conflict — waiting for the previous holder to release'
           : `polling error: ${err}`
