@@ -28,7 +28,7 @@ import { z } from 'zod'
 import { Bot, GrammyError, InlineKeyboard, InputFile, type Context } from 'grammy'
 import type { ReactionTypeEmoji } from 'grammy/types'
 import { randomBytes } from 'crypto'
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync, existsSync } from 'fs'
+import { readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync, existsSync } from 'fs'
 import { homedir } from 'os'
 import { join, extname, sep, dirname, resolve, isAbsolute } from 'path'
 
@@ -105,7 +105,19 @@ function migrateLegacyState(): void {
   if (!legacyToken && legacyPaths.length === 0) return
   const dst = botDir('default')
   mkdirSync(dst, { recursive: true, mode: 0o700 })
-  for (const name of legacyPaths) {
+
+  // access.json is COPIED, not moved. A session still running the
+  // pre-multi-bot server reads it from the state root, and moving it drops
+  // that session's allowlist to empty mid-conversation — every inbound message
+  // suddenly reads as an unpaired sender. The root copy is left as a backup,
+  // same as the root .env; nothing here reads it again.
+  try {
+    const from = join(STATE_DIR, 'access.json')
+    if (existsSync(from) && !existsSync(accessFileFor('default'))) {
+      copyFileSync(from, accessFileFor('default'))
+    }
+  } catch {}
+  for (const name of legacyPaths.filter(n => n !== 'access.json')) {
     try {
       const to = join(dst, name)
       if (!existsSync(to)) renameSync(join(STATE_DIR, name), to)
@@ -116,9 +128,24 @@ function migrateLegacyState(): void {
       writeFileSync(botEnvFile('default'), `TELEGRAM_BOT_TOKEN=${legacyToken}\n`, { mode: 0o600 })
     } catch {}
   }
-  // The legacy claim is pid-keyed and we are a fresh process, so it can only be
-  // stale. Sessions still running the old server re-claim with /tg:connect.
-  try { rmSync(join(STATE_DIR, 'owner.json'), { force: true }) } catch {}
+  // Only clear the legacy claim if nobody is behind it. A LIVE pre-multi-bot
+  // server enforces that file every 2s: deleting it makes that session believe
+  // it lost the channel, stop polling, and announce a disconnect. Migration
+  // runs on any server boot — including the throwaway one `claude plugin
+  // update` performs — so it must never disturb a running session.
+  try {
+    const raw = readFileSync(join(STATE_DIR, 'owner.json'), 'utf8')
+    const legacyOwner = JSON.parse(raw) as { pid?: number }
+    if (typeof legacyOwner?.pid !== 'number' || !pidAlive(legacyOwner.pid)) {
+      rmSync(join(STATE_DIR, 'owner.json'), { force: true })
+    } else {
+      process.stderr.write(
+        `telegram channel: leaving the legacy claim in place — pid ${legacyOwner.pid} still holds it\n`,
+      )
+    }
+  } catch {
+    try { rmSync(join(STATE_DIR, 'owner.json'), { force: true }) } catch {}
+  }
   process.stderr.write(`telegram channel: migrated single-bot state into ${dst}\n`)
 }
 

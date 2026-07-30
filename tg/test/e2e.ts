@@ -114,6 +114,8 @@ for (const [label, preexisting] of [['plain legacy layout', false], ['legacy + a
   writeFileSync(join(LS, '.env'), 'TELEGRAM_BOT_TOKEN=111111111:AAHtestAAHtestAAHtestAAHtest\n')
   writeFileSync(join(LS, 'access.json'), JSON.stringify({ dmPolicy: 'allowlist', allowFrom: ['555'], groups: {}, pending: {} }))
   writeFileSync(join(LS, 'owner.json'), JSON.stringify({ pid: 999999, label: 'stale', since: '2026-01-01T00:00:00.000Z' }))
+  // A pre-multi-bot server reads access.json from the root, so migration must
+  // leave a readable copy there rather than moving it away under a live session.
   if (preexisting) {
     mkdirSync(join(LS, 'bots', 'other'), { recursive: true })
     writeFileSync(join(LS, 'bots/other/.env'), 'TELEGRAM_BOT_TOKEN=333333333:AAHtestAAHtestAAHtestAAHtest\n')
@@ -130,8 +132,33 @@ for (const [label, preexisting] of [['plain legacy layout', false], ['legacy + a
   check(`${label}: allowlist survived`, kept?.allowFrom?.[0] === '555', JSON.stringify(kept))
   check(`${label}: token copied, root .env kept as backup`,
     existsSync(join(LS, 'bots/default/.env')) && existsSync(join(LS, '.env')))
+  check(`${label}: root access.json left readable for a running old server`, existsSync(join(LS, 'access.json')))
   check(`${label}: stale root claim cleared`, !existsSync(join(LS, 'owner.json')))
   if (preexisting) check(`${label}: the pre-registered bot is untouched`, existsSync(join(LS, 'bots/other/.env')))
+}
+
+// A LIVE legacy holder must survive migration untouched: `claude plugin update`
+// boots a throwaway server, and that boot must not knock a running session off.
+{
+  const LS = join(ROOT, 'legacy-live-holder')
+  mkdirSync(LS, { recursive: true })
+  writeFileSync(join(LS, '.env'), 'TELEGRAM_BOT_TOKEN=111111111:AAHtestAAHtestAAHtestAAHtest\n')
+  writeFileSync(join(LS, 'access.json'), JSON.stringify({ dmPolicy: 'allowlist', allowFrom: ['555'], groups: {}, pending: {} }))
+  // our own pid is unquestionably alive
+  writeFileSync(join(LS, 'owner.json'), JSON.stringify({ pid: process.pid, label: 'live old session', since: '2026-01-01T00:00:00.000Z' }))
+  const S = spawn('bun', [SERVER], {
+    env: { ...process.env, TELEGRAM_STATE_DIR: LS, TELEGRAM_API_ROOT: `http://localhost:${PORT}` },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let err = ''
+  S.stderr!.on('data', d => { err += d })
+  await Bun.sleep(1200)
+  S.kill('SIGKILL')
+  check('live legacy holder: claim NOT deleted', existsSync(join(LS, 'owner.json')))
+  check('live legacy holder: claim still names it', JSON.parse(readFileSync(join(LS, 'owner.json'), 'utf8')).label === 'live old session')
+  check('live legacy holder: root access.json still there', existsSync(join(LS, 'access.json')))
+  check('live legacy holder: migration still ran', existsSync(join(LS, 'bots/default/access.json')))
+  check('live legacy holder: says why it left the claim', err.includes('leaving the legacy claim in place'), err.split('\n').slice(0, 4).join(' | '))
 }
 
 console.log('\n== session A ==')

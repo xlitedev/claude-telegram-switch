@@ -1,6 +1,6 @@
 {
   "name": "tg",
   "description": "Multi-bot Telegram channel for Claude Code with per-session connect/disconnect — fork of the official telegram plugin (v0.0.6). /tg:connect picks a bot and binds it to this session; a session can hold several bots, and a project can pin its own via .claude/telegram.json. /tg:disconnect releases, /tg:status shows every holder. Per-bot pairing/allowlists via /tg:access.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "keywords": ["telegram", "messaging", "channel", "mcp", "multi-bot"]
 }
