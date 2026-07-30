@@ -1,0 +1,6 @@
+{
+  "name": "tg",
+  "description": "Telegram channel for Claude Code with per-session connect/disconnect — fork of the official telegram plugin (v0.0.6). Inbound messages go only to the session that ran /tg:connect; /tg:disconnect releases, /tg:status shows the holder. Pairing/allowlists via /tg:access.",
+  "version": "0.1.0",
+  "keywords": ["telegram", "messaging", "channel", "mcp"]
+}

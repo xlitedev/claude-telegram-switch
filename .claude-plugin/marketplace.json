@@ -1,0 +1,11 @@
+{
+  "name": "telegram-switch",
+  "owner": { "name": "Ion Căliman", "url": "https://github.com/icaliman" },
+  "plugins": [
+    {
+      "name": "tg",
+      "source": "./tg",
+      "description": "Telegram channel for Claude Code with explicit per-session connect/disconnect — /tg:connect binds your bot to the session you choose"
+    }
+  ]
+}
