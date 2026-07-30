@@ -5,7 +5,7 @@
     {
       "name": "tg",
       "source": "./tg",
-      "description": "Telegram channel for Claude Code with explicit per-session connect/disconnect — /tg:connect binds your bot to the session you choose"
+      "description": "Multi-bot Telegram channel for Claude Code with explicit per-session connect/disconnect — /tg:connect picks a bot and binds it to the session you choose"
     }
   ]
 }
