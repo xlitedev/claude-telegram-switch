@@ -23,7 +23,7 @@ Sending is never restricted: any session can use the `reply`, `react`, and `edit
 ## Install
 
 ```bash
-claude plugin marketplace add icaliman/claude-telegram-switch
+claude plugin marketplace add xlitedev/claude-telegram-switch
 claude plugin install tg@telegram-switch
 ```
 
@@ -187,7 +187,7 @@ Everything else — pairing, access control, message handling, permission relay 
 The repo doubles as a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), with the plugin itself in [`tg/`](tg/). To hack on it locally:
 
 ```bash
-git clone https://github.com/icaliman/claude-telegram-switch
+git clone https://github.com/xlitedev/claude-telegram-switch
 claude plugin marketplace add ./claude-telegram-switch
 claude plugin install tg@telegram-switch
 ```
