@@ -354,6 +354,9 @@ function defaultAccess(): Access {
 
 const MAX_CHUNK_LIMIT = 4096
 const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
+// Telegram allows more; a short column of answers is what reads well in a chat.
+const MAX_BUTTONS = 10
+const MAX_BUTTON_LABEL = 64
 
 // reply's files param takes any path. A bot .env is ~60 bytes and ships as a
 // document. Claude can already Read+paste file contents, so this isn't a new
@@ -743,6 +746,8 @@ const mcp = new Server(
       '',
       'Messages from Telegram arrive as <channel source="telegram" bot="..." chat_id="..." message_id="..." user="..." ts="...">. Pass that bot id back as the `bot` argument on reply/react/edit_message/download_attachment — it is only optional when this session holds exactly one bot. If the tag has an image_path attribute, Read that file — it is a photo the sender attached. If the tag has attachment_file_id, call download_attachment with that file_id to fetch the file, then Read the returned path. Reply with the reply tool — pass chat_id back. Use reply_to (set to a message_id) only when replying to an earlier message; the latest message doesn\'t need a quote-reply, omit reply_to for normal responses.',
       '',
+      'To offer the user a set of answers, pass buttons to reply. A tap arrives as a <channel> message with button="true": its content is the text of the button, and button_message_id is the message the button was under. It has no message_id of its own, so there is nothing to react to or quote.',
+      '',
       'reply accepts file paths (files: ["/abs/path.png"]) for attachments. Use react to add emoji reactions, and edit_message for interim progress updates. Edits don\'t trigger push notifications — when a long task completes, send a new reply so the user\'s device pings.',
       '',
       "Telegram's Bot API exposes no history or search — you only see messages as they arrive. If you need earlier context, ask the user to paste it or summarize.",
@@ -946,7 +951,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'reply',
       description:
-        'Reply on Telegram. Pass chat_id from the inbound message, and bot (the inbound `bot` id) when this session holds more than one. Optionally pass reply_to (message_id) for threading, and files (absolute paths) to attach images or documents.',
+        'Reply on Telegram. Pass chat_id from the inbound message, and bot (the inbound `bot` id) when this session holds more than one. Optionally pass reply_to (message_id) for threading, files (absolute paths) to attach images or documents, and buttons to offer the user a set of answers to tap.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -966,6 +971,11 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
             type: 'string',
             enum: ['text', 'markdownv2'],
             description: "Rendering mode. 'markdownv2' enables Telegram formatting (bold, italic, code, links). Caller must escape special chars per MarkdownV2 rules. Default: 'text' (plain, no escaping needed).",
+          },
+          buttons: {
+            type: 'array',
+            items: { type: 'string' },
+            description: `Answers the user can tap, one button per row under the message (up to ${MAX_BUTTONS}, each up to ${MAX_BUTTON_LABEL} characters). A tap arrives as an inbound message whose content is the button's text, with button="true" and button_message_id in its tag. The buttons are removed after the first tap.`,
           },
         },
         required: ['chat_id', 'text'],
@@ -1110,6 +1120,15 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const files = (args.files as string[] | undefined) ?? []
         const format = (args.format as string | undefined) ?? 'text'
         const parseMode = format === 'markdownv2' ? 'MarkdownV2' as const : undefined
+        const buttons = (args.buttons as unknown[] | undefined) ?? []
+        if (buttons.length > MAX_BUTTONS) throw new Error(`too many buttons: ${buttons.length} (max ${MAX_BUTTONS})`)
+        for (const b of buttons) {
+          if (typeof b !== 'string' || !b.trim()) throw new Error('every button needs a text')
+          if (b.length > MAX_BUTTON_LABEL) throw new Error(`button text too long (max ${MAX_BUTTON_LABEL} characters): ${b}`)
+        }
+        // The callback carries only the button's position; its text is read back from the message on a tap.
+        const keyboard = new InlineKeyboard()
+        buttons.forEach((b, i) => (i ? keyboard.row() : keyboard).text((b as string).trim(), `btn:${i}`))
 
         assertAllowedChat(rt, chat_id)
 
@@ -1137,6 +1156,8 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
             const sent = await rt.bot.api.sendMessage(chat_id, chunks[i], {
               ...(shouldReplyTo ? { reply_parameters: { message_id: reply_to } } : {}),
               ...(parseMode ? { parse_mode: parseMode } : {}),
+              // Under the last part, so the buttons sit at the end of a long message.
+              ...(buttons.length && i === chunks.length - 1 ? { reply_markup: keyboard } : {}),
             })
             sentIds.push(sent.message_id)
           }
@@ -1655,6 +1676,60 @@ async function handleInbound(
   })
 }
 
+// A tap on a button the reply tool sent. It reaches Claude as an inbound message whose content is
+// the button's text. Only an allowlisted sender in an allowed chat counts, as for a typed message.
+async function handleButton(rt: BotRuntime, ctx: Context): Promise<void> {
+  const query = ctx.callbackQuery!
+  const msg = query.message
+  const access = loadAccess(rt)
+  const senderId = String(ctx.from!.id)
+  if (!access.allowFrom.includes(senderId)) {
+    await ctx.answerCallbackQuery({ text: 'Not authorized.' }).catch(() => {})
+    return
+  }
+  const index = Number(query.data!.slice(4))
+  const rows = msg && 'reply_markup' in msg ? msg.reply_markup?.inline_keyboard ?? [] : []
+  const label = rows.flat()[index]?.text
+  if (!msg || !label) {
+    await ctx.answerCallbackQuery({ text: 'This button is no longer available.' }).catch(() => {})
+    return
+  }
+  const chat_id = String(msg.chat.id)
+  try {
+    assertAllowedChat(rt, chat_id)
+  } catch {
+    await ctx.answerCallbackQuery({ text: 'Not authorized.' }).catch(() => {})
+    return
+  }
+
+  await ctx.answerCallbackQuery({ text: label.slice(0, 180) }).catch(() => {})
+  // The buttons go and the choice stays in the message, so it is answered once and the history shows how.
+  if ('text' in msg && msg.text) {
+    await ctx.editMessageText(`${msg.text}\n\n→ ${label}`).catch(() => {})
+  } else {
+    await ctx.editMessageReplyMarkup().catch(() => {})
+  }
+
+  mcp.notification({
+    method: 'notifications/claude/channel',
+    params: {
+      content: label,
+      meta: {
+        bot: rt.id,
+        ...(rt.username ? { bot_username: rt.username } : {}),
+        chat_id,
+        button: 'true',
+        button_message_id: String(msg.message_id),
+        user: ctx.from!.username ?? senderId,
+        user_id: senderId,
+        ts: new Date().toISOString(),
+      },
+    },
+  }).catch(err => {
+    process.stderr.write(`telegram channel: ${rt.id}: failed to deliver a button tap to Claude: ${err}\n`)
+  })
+}
+
 function bindHandlers(rt: BotRuntime): void {
   const bot = rt.bot
 
@@ -1716,6 +1791,10 @@ function bindHandlers(rt: BotRuntime): void {
   // Security mirrors the text-reply path: allowFrom must contain the sender.
   bot.on('callback_query:data', async ctx => {
     const data = ctx.callbackQuery.data
+    if (/^btn:\d+$/.test(data)) {
+      await handleButton(rt, ctx)
+      return
+    }
     const m = /^perm:(allow|deny|more):([a-km-z]{5})$/.exec(data)
     if (!m) {
       await ctx.answerCallbackQuery().catch(() => {})

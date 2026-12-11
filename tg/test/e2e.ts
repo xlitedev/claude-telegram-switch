@@ -97,7 +97,11 @@ class Session {
   kill() { this.child.kill('SIGKILL') }
 }
 
-const sent = () => readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+const logged = () => readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+const sent = () => logged().filter(l => !l.method)
+const edits = () => logged().filter(l => l.method === 'editMessageText')
+const tap = (token: string, data: string, message: unknown, from = 555) =>
+  fetch(`http://localhost:${PORT}/_inject`, { method: 'POST', body: JSON.stringify({ token, chat_id: 555, from, callback: { data, message } }) })
 const inject = (token: string, text: string) =>
   fetch(`http://localhost:${PORT}/_inject`, { method: 'POST', body: JSON.stringify({ token, chat_id: 555, text }) })
 
@@ -187,6 +191,30 @@ check('inbound meta carries bot id + username', inbound?.params?.meta?.bot === '
 out = await A.call('reply', { chat_id: '555', text: 'reply-one-bot' })
 check('reply infers the single held bot', out.startsWith('sent'), out)
 check('reply used that bot', sent().some(s => s.text === 'reply-one-bot' && s.username === 'AlertsTestBot'))
+
+console.log('\n== buttons ==')
+out = await A.call('reply', { chat_id: '555', text: 'Run the workflow?', buttons: ['1. Yes, run it', '2. No'] })
+const asked = sent().find(s => s.text === 'Run the workflow?')
+const rows = asked?.reply_markup?.inline_keyboard
+check('reply with buttons sends one button per row', out.startsWith('sent') && rows?.length === 2 && rows[0][0].text === '1. Yes, run it' && rows[1][0].callback_data === 'btn:1', JSON.stringify(asked))
+const askedId = Number(/id: (\d+)/.exec(out)?.[1])
+const askedMessage = { message_id: askedId, date: 1, chat: { id: 555, type: 'private' }, text: 'Run the workflow?', reply_markup: asked?.reply_markup }
+
+await tap('222222222', 'btn:1', askedMessage, 999)
+await Bun.sleep(1500)
+check('a tap from someone not allowlisted is not delivered', !A.notifications.some(n => n.params?.meta?.button === 'true'), JSON.stringify(A.notifications.at(-1)?.params))
+
+await tap('222222222', 'btn:1', askedMessage)
+await Bun.sleep(1500)
+const tapped = A.notifications.find(n => n.method === 'notifications/claude/channel' && n.params?.meta?.button === 'true')
+check('a tap arrives as an inbound message with the button text', tapped?.params?.content === '2. No', JSON.stringify(tapped?.params))
+check('the tap names the message it was under', tapped?.params?.meta?.button_message_id === String(askedId) && tapped?.params?.meta?.chat_id === '555' && tapped?.params?.meta?.bot === 'alerts', JSON.stringify(tapped?.params?.meta))
+const edited = edits().find(e => e.message_id === askedId)
+check('the message keeps the choice and loses its buttons', edited?.text === 'Run the workflow?\n\n→ 2. No' && !edited?.reply_markup, JSON.stringify(edited))
+
+out = await A.call('reply', { chat_id: '555', text: 'too many', buttons: Array.from({ length: 11 }, (_, i) => `b${i}`) })
+check('more buttons than the limit are refused', out.startsWith('ERROR') && out.includes('too many buttons'), out)
+check('nothing was sent for the refused reply', !sent().some(s => s.text === 'too many'))
 
 console.log('\n== holding two bots (release_others: false) ==')
 out = await A.call('connect', { label: 'proj-a / main', bot: 'support', project_dir: PROJ, release_others: false })

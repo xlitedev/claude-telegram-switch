@@ -137,6 +137,8 @@ Typical multi-session day:
 
 While connected, everything the official plugin supports works as usual: text, photos, documents, voice notes, reactions, message editing, and Claude Code permission prompts relayed to Telegram as Allow/Deny buttons.
 
+Claude can also offer you a set of answers as buttons under a message (the `buttons` argument of the reply tool). Tapping one sends its text back to the session as your answer, and the message keeps a note of what you chose.
+
 ## How it works
 
 Telegram's Bot API allows exactly one `getUpdates` long-poll consumer per bot token. Each Claude Code session runs its own instance of this plugin's MCP server, so something has to decide which instance polls which bot.
@@ -203,7 +205,7 @@ bun run typecheck   # tsc --noEmit, strict
 bun run test        # end-to-end suite against a mock Telegram API
 ```
 
-`bun run test` spawns real server processes against `test/mock-telegram.ts` with `TELEGRAM_STATE_DIR` and `TELEGRAM_API_ROOT` pointed at throwaway fixtures, so it never touches your real bots or `~/.claude` state. It covers the picker, project defaults, the connect ping, inbound bot attribution, holding several bots at once, `release_others`, cross-session takeover, and disconnect.
+`bun run test` spawns real server processes against `test/mock-telegram.ts` with `TELEGRAM_STATE_DIR` and `TELEGRAM_API_ROOT` pointed at throwaway fixtures, so it never touches your real bots or `~/.claude` state. It covers the picker, project defaults, the connect ping, inbound bot attribution, buttons and taps, holding several bots at once, `release_others`, cross-session takeover, and disconnect.
 
 The same two env vars are handy for poking at it by hand: `TELEGRAM_STATE_DIR=/tmp/tg-test bun tg/server.ts`.
 
