@@ -25,8 +25,24 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url)
     if (url.pathname === '/_inject') {
-      const body = (await req.json()) as { token: string; chat_id: number; text: string }
+      const body = (await req.json()) as { token: string; chat_id: number; text: string; from?: number; callback?: { data: string; message: unknown } }
       const list = pending.get(body.token) ?? []
+      if (body.callback) {
+        // A tap on an inline button: Telegram sends the message the button is under along with its data.
+        const from = body.from ?? body.chat_id
+        list.push({
+          update_id: updateId++,
+          callback_query: {
+            id: String(updateId),
+            chat_instance: '1',
+            from: { id: from, is_bot: false, first_name: 'Tester', username: 'tester' },
+            message: body.callback.message,
+            data: body.callback.data,
+          },
+        })
+        pending.set(body.token, list)
+        return ok(true)
+      }
       list.push({
         update_id: updateId++,
         message: {
@@ -71,8 +87,13 @@ Bun.serve({
           date: Math.floor(Date.now() / 1000),
           chat: { id: (body as any).chat_id, type: 'private' },
           text: (body as any).text,
+          ...((body as any).reply_markup ? { reply_markup: (body as any).reply_markup } : {}),
         })
       }
+      case 'editMessageText':
+      case 'answerCallbackQuery':
+        appendFileSync(logFile, JSON.stringify({ token, username, method, ...(body as object) }) + '\n')
+        return ok(true)
       case 'setMyCommands':
       case 'sendChatAction':
       case 'setMessageReaction':
