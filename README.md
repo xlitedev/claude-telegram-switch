@@ -137,6 +137,8 @@ Typical multi-session day:
 
 While connected, everything the official plugin supports works as usual: text, photos, documents, voice notes, reactions, message editing, and Claude Code permission prompts relayed to Telegram as Allow/Deny buttons.
 
+When you write a message as a reply to an earlier one (swipe it, or pick **Reply**), Claude gets the message you answered along with yours, so "do what you wrote here" has its "here". If you select only a part of that message, Claude gets that part too.
+
 Claude can also offer you a set of answers as buttons under a message (the `buttons` argument of the reply tool). Tapping one sends its text back to the session as your answer, and the message keeps a note of what you chose.
 
 ## How it works

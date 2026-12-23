@@ -102,8 +102,8 @@ const sent = () => logged().filter(l => !l.method)
 const edits = () => logged().filter(l => l.method === 'editMessageText')
 const tap = (token: string, data: string, message: unknown, from = 555) =>
   fetch(`http://localhost:${PORT}/_inject`, { method: 'POST', body: JSON.stringify({ token, chat_id: 555, from, callback: { data, message } }) })
-const inject = (token: string, text: string) =>
-  fetch(`http://localhost:${PORT}/_inject`, { method: 'POST', body: JSON.stringify({ token, chat_id: 555, text }) })
+const inject = (token: string, text: string, extra: object = {}) =>
+  fetch(`http://localhost:${PORT}/_inject`, { method: 'POST', body: JSON.stringify({ token, chat_id: 555, text, ...extra }) })
 
 // ================= tests =================
 
@@ -187,6 +187,23 @@ await Bun.sleep(1500)
 const inbound = A.notifications.find(n => n.method === 'notifications/claude/channel' && n.params?.content === 'hello from telegram')
 check('inbound message delivered as a channel notification', !!inbound, JSON.stringify(A.notifications.map(n => n.method)))
 check('inbound meta carries bot id + username', inbound?.params?.meta?.bot === 'alerts' && inbound?.params?.meta?.bot_username === 'AlertsTestBot', JSON.stringify(inbound?.params?.meta))
+check('a message that answers nothing has no reply_to', !('reply_to_message_id' in (inbound?.params?.meta ?? {})), JSON.stringify(inbound?.params?.meta))
+
+await inject('222222222', 'start a task for what you wrote here', {
+  reply_to: {
+    message_id: 77,
+    date: 1,
+    chat: { id: 555, type: 'private' },
+    from: { id: 222222222, is_bot: true, first_name: 'Alerts', username: 'AlertsTestBot' },
+    text: 't16 is done.\n1. Lists fixed\n2. A "retry" is <missing>',
+  },
+  quote: 'A "retry" is <missing>',
+})
+await Bun.sleep(1500)
+const answer = A.notifications.find(n => n.method === 'notifications/claude/channel' && n.params?.content === 'start a task for what you wrote here')?.params?.meta
+check('a reply names the message it answers', answer?.reply_to_message_id === '77' && answer?.reply_to_user === 'AlertsTestBot', JSON.stringify(answer))
+check('a reply carries the quoted text on one line, safe inside a tag', answer?.reply_to_text === "t16 is done. 1. Lists fixed 2. A 'retry' is _missing_", JSON.stringify(answer))
+check('a reply carries the part the user selected', answer?.reply_to_quote === "A 'retry' is _missing_", JSON.stringify(answer))
 
 out = await A.call('reply', { chat_id: '555', text: 'reply-one-bot' })
 check('reply infers the single held bot', out.startsWith('sent'), out)

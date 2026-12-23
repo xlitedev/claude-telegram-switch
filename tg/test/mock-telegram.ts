@@ -25,7 +25,7 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url)
     if (url.pathname === '/_inject') {
-      const body = (await req.json()) as { token: string; chat_id: number; text: string; from?: number; callback?: { data: string; message: unknown } }
+      const body = (await req.json()) as { token: string; chat_id: number; text: string; from?: number; reply_to?: unknown; quote?: string; callback?: { data: string; message: unknown } }
       const list = pending.get(body.token) ?? []
       if (body.callback) {
         // A tap on an inline button: Telegram sends the message the button is under along with its data.
@@ -51,6 +51,8 @@ Bun.serve({
           chat: { id: body.chat_id, type: 'private' },
           from: { id: body.chat_id, is_bot: false, first_name: 'Tester', username: 'tester' },
           text: body.text,
+          ...(body.reply_to ? { reply_to_message: body.reply_to } : {}),
+          ...(body.quote ? { quote: { text: body.quote, position: 0 } } : {}),
         },
       })
       pending.set(body.token, list)
